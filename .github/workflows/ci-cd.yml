@@ -1,0 +1,90 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  MODEL_VERSION: ${{ vars.MODEL_VERSION || 'v1.0.0' }}
+
+jobs:
+  validate-dag:
+    name: Validate Airflow DAG
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install dependencies
+        run: |
+          pip install apache-airflow==2.7.0
+
+      - name: Validate DAG syntax
+        run: |
+          python -c "
+          import sys
+          sys.path.insert(0, 'dags')
+          from ml_retrain_pipeline import dag
+          print('DAG ID:', dag.dag_id)
+          print('Tasks:', [t.task_id for t in dag.tasks])
+          print('DAG validation successful')
+          "
+
+  terraform-validate:
+    name: Validate Terraform
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.5.0"
+
+      - name: Terraform Format Check
+        working-directory: terraform
+        run: terraform fmt -check
+
+      - name: Terraform Init
+        working-directory: terraform
+        run: terraform init -backend=false
+
+      - name: Terraform Validate
+        working-directory: terraform
+        run: terraform validate
+
+  docker-compose-validate:
+    name: Validate Docker Compose
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Validate docker-compose.yml
+        run: docker compose config --quiet
+
+  deploy:
+    name: Deploy
+    runs-on: ubuntu-latest
+    needs: [validate-dag, terraform-validate, docker-compose-validate]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Deploy notification
+        run: |
+          echo "Deployment triggered for MODEL_VERSION=${{ env.MODEL_VERSION }}"
+          echo "In production, this step would deploy to your infrastructure"
